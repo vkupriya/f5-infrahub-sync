@@ -1,0 +1,4 @@
+ansible-core>=2.15
+infrahub-sdk
+pydantic>=2
+requests

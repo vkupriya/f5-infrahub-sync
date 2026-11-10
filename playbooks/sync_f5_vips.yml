@@ -1,0 +1,46 @@
+---
+# Usage:
+#   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass
+#   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass --check   # dry run
+#   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass -e '{"vip_include_list": ["/Common/vs_web_01"]}'
+- name: Sync F5 LTM VIPs and pools into Infrahub
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - ../vars/vault.yml  # ansible-vault encrypted: vault_bigip_password, vault_infrahub_api_token
+
+  vars:
+    bigip_host: 192.168.10.122
+    bigip_username: admin
+    bigip_password: "{{ vault_bigip_password }}"
+    bigip_validate_certs: false
+    ha_group: ltm-ha-grp01
+    infrahub_address: http://192.168.10.57:8000
+    infrahub_api_token: "{{ vault_infrahub_api_token }}"
+    infrahub_branch: VK_F5_SYNC
+    # Empty list syncs every VIP of the HA group. Entries use /partition/name form.
+    vip_include_list: []
+
+  tasks:
+    - name: Synchronize in-scope VIPs and their pools
+      f5_infrahub_sync:
+        bigip_host: "{{ bigip_host }}"
+        bigip_username: "{{ bigip_username }}"
+        bigip_password: "{{ bigip_password }}"
+        bigip_validate_certs: "{{ bigip_validate_certs }}"
+        ha_group: "{{ ha_group }}"
+        infrahub_address: "{{ infrahub_address }}"
+        infrahub_api_token: "{{ infrahub_api_token }}"
+        infrahub_branch: "{{ infrahub_branch }}"
+        vip_include_list: "{{ vip_include_list }}"
+      register: sync_result
+
+    - name: Show sync summary
+      ansible.builtin.debug:
+        msg:
+          - "Added: {{ sync_result.added | join(', ') or 'none' }}"
+          - "Updated: {{ sync_result.updated | join(', ') or 'none' }}"
+          - "Removed: {{ sync_result.removed | join(', ') or 'none' }}"
+          - "Pools removed: {{ sync_result.pools_removed | join(', ') or 'none' }}"
