@@ -123,6 +123,11 @@ pools_removed:
   type: list
   elements: str
   sample: ["/Common/pool_old_01"]
+differences:
+  description: For each updated VIP, the fields that differ between F5 (C(f5)) and Infrahub (C(infrahub)).
+  returned: always
+  type: dict
+  sample: {"/Common/vs_api_01": {"destination_port": {"f5": 443, "infrahub": 80}}}
 """
 
 
@@ -196,6 +201,16 @@ class F5NetworksVIP(BaseModel):
 
 def is_in_scope(vip_name: str, include: set[str]) -> bool:
     return not include or vip_name in include
+
+
+def vip_differences(f5_vip: F5NetworksVIP, infra_vip: F5NetworksVIP) -> dict[str, dict[str, Any]]:
+    f5_data = f5_vip.model_dump()
+    infra_data = infra_vip.model_dump()
+    return {
+        field: {"f5": value, "infrahub": infra_data.get(field)}
+        for field, value in f5_data.items()
+        if value != infra_data.get(field)
+    }
 
 
 def fetch_f5_virtuals(module: AnsibleModule) -> list[dict]:
@@ -363,6 +378,9 @@ def run_sync(module: AnsibleModule) -> dict[str, Any]:
         "updated": [vip.vip_name for vip in to_update],
         "removed": [vip.vip_name for vip in to_remove],
         "pools_removed": [name for name, _ in orphans],
+        "differences": {
+            vip.vip_name: vip_differences(vip, infra_vips[vip.vip_name]) for vip in to_update
+        },
     }
 
     if module.check_mode:

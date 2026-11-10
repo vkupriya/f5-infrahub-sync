@@ -44,3 +44,8 @@
           - "Updated: {{ sync_result.updated | join(', ') or 'none' }}"
           - "Removed: {{ sync_result.removed | join(', ') or 'none' }}"
           - "Pools removed: {{ sync_result.pools_removed | join(', ') or 'none' }}"
+
+    - name: Show field differences for updated VIPs
+      ansible.builtin.debug:
+        var: sync_result.differences
+      when: sync_result.differences | length > 0
