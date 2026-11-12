@@ -23,6 +23,7 @@ description:
   - Only in-scope VIPs are added, updated or removed. Out-of-scope VIPs in Infrahub are never touched.
   - Pools that were attached to an in-scope VIP during the run and have no VIPs left afterwards are removed.
   - The F5NetworksVIP and F5networksPool schema must already be loaded into Infrahub.
+  - The LoadbalancerLTMHAGroup I(ha_group) must already exist in Infrahub on I(infrahub_branch), otherwise the module fails.
 requirements:
   - python >= 3.10
   - infrahub-sdk
@@ -69,6 +70,12 @@ options:
     type: list
     elements: str
     default: []
+  allow_remove_all:
+    description:
+      - Allow the sync to remove every in-scope VIP of the HA group when BIG-IP has no in-scope VIPs with a pool.
+      - Without this, the module fails instead of removing them.
+    type: bool
+    default: false
 notes:
   - Supports check mode. In check mode the planned changes are reported and nothing is written to Infrahub.
 author:
@@ -145,7 +152,7 @@ query F5vips {
         destination_service_port { value }
         destination_partition { value }
         source_address { value }
-        pool { node { name { value } } }
+        pool { node { pool_name { value } } }
       }
     }
   }
@@ -161,11 +168,15 @@ class F5NetworksLTMHAGroup(BaseModel):
 class F5NetworksPool(BaseModel):
     object_name: str
     partition: str
+    ltm_ha_group: F5NetworksLTMHAGroup
 
     @property
-    def name(self) -> str:
+    def pool_name(self) -> str:
         return f"/{self.partition}/{self.object_name}"
 
+    @property
+    def infrahub_name(self) -> str:
+        return f"{self.ltm_ha_group.name}:{self.pool_name}"
 
 class F5NetworksVIP(BaseModel):
     object_name: str = Field(validation_alias=AliasChoices("name", "object_name"))
@@ -230,7 +241,14 @@ def fetch_f5_virtuals(module: AnsibleModule) -> list[dict]:
     if response.status_code != 200:
         module.fail_json(msg=f"Failed to query BIG-IP virtuals. HTTP {response.status_code}: {response.text}")
 
-    return response.json().get("items", [])
+    try:
+        body = response.json()
+    except ValueError:
+        module.fail_json(msg="BIG-IP virtual response is not JSON. Refusing to sync.")
+    if not isinstance(body, dict) or "kind" not in body:
+        module.fail_json(msg="BIG-IP virtual response is not a collection. Refusing to sync.")
+
+    return body.get("items", [])
 
 
 def build_f5_vips(items: list[dict], ha_group: F5NetworksLTMHAGroup, include: set[str]) -> dict[str, F5NetworksVIP]:
@@ -240,7 +258,7 @@ def build_f5_vips(items: list[dict], ha_group: F5NetworksLTMHAGroup, include: se
             continue
         _, pool_partition, pool_object_name = item["pool"].split("/")
         item = dict(item)
-        item["pool"] = F5NetworksPool(object_name=pool_object_name, partition=pool_partition)
+        item["pool"] = F5NetworksPool(object_name=pool_object_name, partition=pool_partition, ltm_ha_group=ha_group)
         item["ltm_ha_group"] = ha_group
         vip = F5NetworksVIP(**item)
         if is_in_scope(vip.vip_name, include):
@@ -262,8 +280,8 @@ def fetch_infrahub_vips(
         pool = None
         pool_node = (node["pool"] or {}).get("node")
         if pool_node:
-            _, pool_partition, pool_object_name = pool_node["name"]["value"].split("/")
-            pool = F5NetworksPool(object_name=pool_object_name, partition=pool_partition)
+            _, pool_partition, pool_object_name = pool_node["pool_name"]["value"].split("/")
+            pool = F5NetworksPool(object_name=pool_object_name, partition=pool_partition, ltm_ha_group=ha_group)
 
         vip = F5NetworksVIP(
             object_name=node["object_name"]["value"],
@@ -281,14 +299,19 @@ def fetch_infrahub_vips(
     return vips, ids
 
 
-def save_pool(client: InfrahubClientSync, pool: F5NetworksPool):
-    node = client.create(kind="F5networksPool", object_name=pool.object_name, partition=pool.partition)
+def save_pool(client: InfrahubClientSync, pool: F5NetworksPool, ha_node):
+    node = client.create(
+        kind="F5networksPool",
+        object_name=pool.object_name,
+        partition=pool.partition,
+        ltm_ha_group=ha_node,
+    )
     node.save(allow_upsert=True)
     return node
 
 
 def save_vip(client: InfrahubClientSync, vip: F5NetworksVIP, ha_node):
-    pool_node = save_pool(client, vip.pool)
+    pool_node = save_pool(client, vip.pool, ha_node) if vip.pool else None
     node = client.create(
         kind="F5networksVIP",
         object_name=vip.object_name,
@@ -310,21 +333,17 @@ def find_orphaned_pools(
     arriving: set[str],
 ) -> list[tuple[str, Any]]:
     orphans = []
-    for pool_name, pool in candidates.items():
-        if pool_name in arriving:
+    for infrahub_name, pool in candidates.items():
+        if infrahub_name in arriving:
             continue
-        matches = client.filters(
-            kind="F5networksPool",
-            object_name__value=pool.object_name,
-            partition__value=pool.partition,
-        )
+        matches = client.filters(kind="F5networksPool", name__value=infrahub_name)
         if not matches:
             continue
         node = matches[0]
         node.vips.fetch()
         remaining = [peer for peer in node.vips.peers if peer.id not in leaving_ids]
         if not remaining:
-            orphans.append((pool_name, node))
+            orphans.append((pool.pool_name, node))
     return orphans
 
 
@@ -347,11 +366,23 @@ def run_sync(module: AnsibleModule) -> dict[str, Any]:
         )
     )
 
-    ha_obj = client.get(kind="LoadbalancerLTMHAGroup", name__value=params["ha_group"])
+    ha_nodes = client.filters(kind="LoadbalancerLTMHAGroup", name__value=params["ha_group"])
+    if not ha_nodes:
+        module.fail_json(
+            msg=f"LoadbalancerLTMHAGroup '{params['ha_group']}' does not exist in Infrahub branch "
+            f"'{params['infrahub_branch']}'. Create it before running the sync."
+        )
+    ha_obj = ha_nodes[0]
     ha_group = F5NetworksLTMHAGroup(name=params["ha_group"], id=ha_obj.id)
 
     f5_vips = build_f5_vips(fetch_f5_virtuals(module), ha_group, include)
     infra_vips, infra_ids = fetch_infrahub_vips(client, ha_group, include)
+
+    if infra_vips and not f5_vips and not params["allow_remove_all"]:
+        module.fail_json(
+            msg=f"BIG-IP has no in-scope VIPs with a pool, but Infrahub holds {len(infra_vips)} VIP(s) "
+            f"for '{params['ha_group']}'. Refusing to remove them. Set allow_remove_all=true if this is intended."
+        )
 
     to_add = [vip for name, vip in f5_vips.items() if name not in infra_vips]
     to_update = [vip for name, vip in f5_vips.items() if name in infra_vips and vip != infra_vips[name]]
@@ -362,14 +393,14 @@ def run_sync(module: AnsibleModule) -> dict[str, Any]:
     for vip in to_remove:
         leaving_ids.add(infra_ids[vip.vip_name])
         if vip.pool:
-            candidates[vip.pool.name] = vip.pool
+            candidates[vip.pool.infrahub_name] = vip.pool
     for vip in to_update:
         old = infra_vips[vip.vip_name]
         if old.pool and old.pool != vip.pool:
-            candidates[old.pool.name] = old.pool
+            candidates[old.pool.infrahub_name] = old.pool
             leaving_ids.add(infra_ids[vip.vip_name])
 
-    arriving = {vip.pool.name for vip in to_add + to_update if vip.pool}
+    arriving = {vip.pool.infrahub_name for vip in to_add + to_update if vip.pool}
     orphans = find_orphaned_pools(client, candidates, leaving_ids, arriving)
 
     result = {
@@ -410,6 +441,7 @@ def main():
             infrahub_api_token=dict(type="str", required=True, no_log=True),
             infrahub_branch=dict(type="str", default="VK_F5_SYNC"),
             vip_include_list=dict(type="list", elements="str", default=[]),
+            allow_remove_all=dict(type="bool", default=False),
         ),
         supports_check_mode=True,
     )

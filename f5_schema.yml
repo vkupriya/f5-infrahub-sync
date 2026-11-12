@@ -144,6 +144,9 @@ nodes:
       - name: vip
         peer: F5networksVIP
         cardinality: many
+      - name: pool
+        peer: F5networksPool
+        cardinality: many
       - name: ltm
         peer: LoadbalancerLTM
         cardinality: many
@@ -287,12 +290,35 @@ nodes:
     namespace: F5networks
     description: A server pool consisting of backend servers (nodes) that receive traffic from VIPs.
     human_friendly_id: ["name__value"]
-    display_label: "{{ name__value }}"
+    display_label: "{{ pool_name__value }}"
     label: ltm pool
     icon: carbon:load-balancer-pool
     include_in_menu: false
-    inherit_from: [ F5networksBaseObject]
+    # inherit_from: [ F5networksBaseObject]
     attributes:
+      - name: name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "{{ ltm_ha_group__name__value}}:/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+        unique: true
+      - name: pool_name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+      - name: partition
+        kind: Text
+        order_weight: 200
+      - name: object_name
+        kind: Text
+        order_weight: 300
       - name: app_service
         kind: Text
         description: This feature is depricated. You can supply app-service name for compatibility.
@@ -307,6 +333,10 @@ nodes:
       - name: monitors
         peer: F5networksMonitor
         cardinality: many
+      - name: ltm_ha_group
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        optional: true
 
   - name: PoolMember
     namespace: F5networks
