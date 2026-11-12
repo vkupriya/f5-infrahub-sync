@@ -202,10 +202,10 @@ class F5NetworksVIP(BaseModel):
         if isinstance(data, dict) and "destination" in data:
             data = dict(data)
             destination = data.pop("destination")
-            _, destination_partition, destination_with_port = destination.split("/")
-            destination_address, destination_service_port = destination_with_port.split(":")
+            destination_partition, _, destination_with_port = destination.strip("/").rpartition("/")
+            destination_address, _, destination_service_port = destination_with_port.rpartition(":")
             data["destination_address"] = destination_address + "/32"
-            data["destination_partition"] = destination_partition
+            data["destination_partition"] = destination_partition or "Common"
             data["destination_service_port"] = int(destination_service_port)
         return data
 
@@ -251,18 +251,24 @@ def fetch_f5_virtuals(module: AnsibleModule) -> list[dict]:
     return body.get("items", [])
 
 
+def has_destination(destination: str) -> bool:
+    destination_with_port = destination.strip("/").rpartition("/")[2]
+    return bool(destination_with_port.rpartition(":")[0])
+
+
 def build_f5_vips(items: list[dict], ha_group: F5NetworksLTMHAGroup, include: set[str]) -> dict[str, F5NetworksVIP]:
     vips = {}
     for item in items:
-        if not item.get("pool"):
+        if not is_in_scope(f"/{item['partition']}/{item['name']}", include):
+            continue
+        if not item.get("pool") or not has_destination(item.get("destination", "")):
             continue
         _, pool_partition, pool_object_name = item["pool"].split("/")
         item = dict(item)
         item["pool"] = F5NetworksPool(object_name=pool_object_name, partition=pool_partition, ltm_ha_group=ha_group)
         item["ltm_ha_group"] = ha_group
         vip = F5NetworksVIP(**item)
-        if is_in_scope(vip.vip_name, include):
-            vips[vip.vip_name] = vip
+        vips[vip.vip_name] = vip
     return vips
 
 
@@ -277,6 +283,10 @@ def fetch_infrahub_vips(
     edges = ((resp or {}).get("F5networksVIP") or {}).get("edges") or []
     for edge in edges:
         node = edge["node"]
+        vip_name = f"/{node['partition']['value']}/{node['object_name']['value']}"
+        if not is_in_scope(vip_name, include):
+            continue
+
         pool = None
         pool_node = (node["pool"] or {}).get("node")
         if pool_node:
@@ -293,9 +303,8 @@ def fetch_infrahub_vips(
             source_address=node["source_address"]["value"],
             pool=pool,
         )
-        if is_in_scope(vip.vip_name, include):
-            vips[vip.vip_name] = vip
-            ids[vip.vip_name] = node["id"]
+        vips[vip.vip_name] = vip
+        ids[vip.vip_name] = node["id"]
     return vips, ids
 
 
