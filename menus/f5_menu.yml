@@ -1,0 +1,48 @@
+---
+apiVersion: infrahub.app/v1
+kind: Menu
+spec:
+  data:
+    # ===================== LOAD BALANCING =====================
+
+    - namespace: Loadbalancing
+      name: ManagementMenu
+      label: LB Management
+      icon: carbon:load-balancer-global
+      children:
+        data:
+          - namespace: Loadbalancing
+            name: LTM
+            label: F5 Local Traffic Managers
+            kind: LoadbalancerLTM
+            icon: carbon:load-balancer-classic
+
+          - namespace: Loadbalancing
+            name: LTMHAGroup
+            label: F5 LTM HA Groups
+            kind: LoadbalancerLTMHAGroup
+            icon: grommet-icons:cluster
+
+          - namespace: Loadbalancing
+            name: F5VIP
+            label: F5 VIPs
+            kind: F5networksVIP
+            icon: carbon:floating-ip
+
+          - namespace: Loadbalancing
+            name: F5Pool
+            label: F5 Pools
+            kind: F5networksPool
+            icon: carbon:load-balancer-pool
+
+          - namespace: Loadbalancing
+            name: F5PoolMember
+            label: F5 Pool Members
+            kind: F5networksPoolMember
+            icon: mdi:server-plus
+
+          - namespace: Loadbalancing
+            name: F5Backend
+            label: F5 Backend (Nodes)
+            kind: F5networksBackend
+            icon: clarity:rack-server-solid

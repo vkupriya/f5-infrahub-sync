@@ -3,7 +3,7 @@
 #   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass
 #   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass --check   # dry run
 #   ansible-playbook playbooks/sync_f5_vips.yml --ask-vault-pass -e '{"vip_include_list": ["/Common/vs_web_01"]}'
-- name: Sync F5 LTM VIPs and pools into Infrahub
+- name: Sync F5 LTM VIPs, pools, pool members and backends into Infrahub
   hosts: localhost
   connection: local
   gather_facts: false
@@ -24,7 +24,7 @@
     vip_include_list: []
 
   tasks:
-    - name: Synchronize in-scope VIPs and their pools
+    - name: Synchronize in-scope VIPs, their pools, pool members and backends
       f5_infrahub_sync:
         bigip_host: "{{ bigip_host }}"
         bigip_username: "{{ bigip_username }}"
@@ -44,6 +44,12 @@
           - "Updated: {{ sync_result.updated | join(', ') or 'none' }}"
           - "Removed: {{ sync_result.removed | join(', ') or 'none' }}"
           - "Pools removed: {{ sync_result.pools_removed | join(', ') or 'none' }}"
+          - "Backends added: {{ sync_result.backends_added | join(', ') or 'none' }}"
+          - "Backends updated: {{ sync_result.backends_updated | join(', ') or 'none' }}"
+          - "Backends removed: {{ sync_result.backends_removed | join(', ') or 'none' }}"
+          - "Pool members added: {{ sync_result.pool_members_added | join(', ') or 'none' }}"
+          - "Pool members updated: {{ sync_result.pool_members_updated | join(', ') or 'none' }}"
+          - "Pool members removed: {{ sync_result.pool_members_removed | join(', ') or 'none' }}"
 
     - name: Show field differences for updated VIPs
       ansible.builtin.debug:

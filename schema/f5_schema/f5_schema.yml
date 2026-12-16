@@ -1,0 +1,309 @@
+---
+# yaml-language-server: $schema=https://schema.infrahub.app/infrahub/schema/latest.json
+version: "1.0"
+generics:
+  - name: BaseObject
+    namespace: F5networks
+    include_in_menu: false
+    attributes:
+      - name: name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+        unique: true
+      - name: partition
+        kind: Text
+        order_weight: 200
+      - name: object_name
+        kind: Text
+        order_weight: 300
+
+nodes:
+  - name: LTM
+    namespace: Loadbalancer
+    human_friendly_id: ["name__value"]
+    display_label: "{{ name__value }}"
+    icon: clarity:network-switch-solid
+    label: F5 LTM Load Balancer
+    include_in_menu: false
+    inherit_from:
+      - DcimGenericDevice
+    relationships:
+      - name: hagroup
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        
+  - name: LTMHAGroup
+    namespace: Loadbalancer
+    human_friendly_id: ["name__value"]
+    display_label: "{{ name__value }}"
+    icon: carbon:load-balancer-classic
+    label: F5 LTM HA Group
+    include_in_menu: false
+    attributes:
+      - name: name
+        kind: Text
+    relationships:
+      - name: vips
+        peer: F5networksVIP
+        cardinality: many
+      - name: pools
+        peer: F5networksPool
+        cardinality: many
+      - name: backends
+        peer: F5networksBackend
+        cardinality: many
+      - name: ltms
+        peer: LoadbalancerLTM
+        cardinality: many
+      - name: pool_members
+        peer: F5networksPoolMember
+        cardinality: many
+
+  - name: VIP
+    namespace: F5networks
+    description: A virtual server.
+    human_friendly_id: ["name__value"]
+    display_label: "{{ vip_name__value }}"
+    label: ltm virtual
+    icon: carbon:floating-ip
+    include_in_menu: false
+    # inherit_from: [ F5networksBaseObject]
+    attributes:
+      - name: name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "{{ ltm_ha_group__name__value}}@/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+        unique: true
+        display: extra
+      - name: vip_name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+      - name: partition
+        kind: Text
+        order_weight: 200
+      - name: object_name
+        kind: Text
+        order_weight: 300
+      - name: destination_partition
+        kind: Text
+      - name: destination_address
+        kind: IPHost
+      - name: destination_service_port
+        kind: Number
+      - name: source_address
+        kind: IPNetwork
+      - name: app_service
+        kind: Text
+        description: This feature is depricated. You can supply app-service name for compatibility.
+        optional: true
+    relationships:
+      # - name: application_service
+      #   peer: ApplicationService
+      #   cardinality: one
+      - name: pool
+        peer: F5networksPool
+        cardinality: one
+        optional: true
+      - name: ltm_ha_group
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        optional: false
+
+  - name: Pool
+    namespace: F5networks
+    description: A server pool consisting of backend servers (nodes) that receive traffic from VIPs.
+    human_friendly_id: ["name__value"]
+    display_label: "{{ pool_name__value }}"
+    label: ltm pool
+    icon: carbon:load-balancer-pool
+    include_in_menu: false
+    # inherit_from: [ F5networksBaseObject]
+    attributes:
+      - name: name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "{{ ltm_ha_group__name__value }}@/{{ partition__value }}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+        unique: true
+        display: extra
+      - name: pool_name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+      - name: partition
+        kind: Text
+        order_weight: 200
+      - name: object_name
+        kind: Text
+        order_weight: 300
+      - name: app_service
+        kind: Text
+        description: This feature is depricated. You can supply app-service name for compatibility.
+        optional: true
+    relationships:
+      - name: members
+        peer: F5networksPoolMember
+        cardinality: many
+      - name: vips
+        peer: F5networksVIP
+        cardinality: many
+      - name: ltm_ha_group
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        optional: false
+
+  - name: PoolMember
+    namespace: F5networks
+    description: A member of an F5 server pool, representing a backend server (node) and its associated service port.
+    # uniqueness_constraints:
+    #   - ["name__value", "pool"]
+    human_friendly_id: ["name__value"]
+    display_label: "{{ backend__backend_name__value }}:{{ service_port__value}}"
+    icon: mdi:server-plus
+    label: ltm pool { members {}}
+    include_in_menu: false
+    attributes:
+      - name: name
+        kind: Text
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "{{ ltm_ha_group__name__value }}@{{ backend__backend_name__value }}:{{ service_port__value }}_{{pool__pool_name__value}}"
+        read_only: true
+        optional: false
+        unique: false
+        display: extra
+      - name: service_port
+        kind: Number
+        optional: false
+      - name: state
+        kind: Dropdown
+        description: Specifies the current state of the pool member.
+        choices:
+          - name: user_up
+            label: user-up
+            color: "#388E3C"  # green
+            description: Pool member may handle connections.
+          - name: user_down
+            label: user-down
+            color: "#D32F2F"  # red
+            description: Pool member may *NOT* handle new connections.
+        default_value: user_up
+    relationships:
+      - name: pool
+        peer: F5networksPool
+        cardinality: one
+        optional: false
+      - name: backend
+        peer: F5networksBackend
+        cardinality: one
+        optional: false
+      - name: ltm_ha_group
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        optional: false
+      
+
+  - name: Backend
+    namespace: F5networks
+    description: Backend server (node) that serves as a member of a server pool.
+    human_friendly_id: ["name__value"]
+    display_label: "{{ backend_name__value }}"
+    icon: clarity:rack-server-solid
+    label: ltm node
+    include_in_menu: false
+    #inherit_from: [ F5networksBaseObject]
+    attributes:
+      - name: name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "{{ ltm_ha_group__name__value}}@/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+        unique: true
+        display: extra
+      - name: backend_name
+        kind: Text
+        order_weight: 100
+        computed_attribute:
+          kind: Jinja2
+          jinja2_template: "/{{ partition__value}}/{{ object_name__value }}"
+        read_only: true
+        optional: false
+      - name: partition
+        kind: Text
+        order_weight: 200
+      - name: object_name
+        kind: Text
+        order_weight: 300
+      - name: ip_address
+        kind: IPHost
+        optional: true
+      - name: fqdn_address_family
+        kind: Dropdown
+        description: Specifies whether the fqdn should consider IPv4, IPv6, or IP-agnostic address family.
+        choices:
+          - name: all
+            label: all
+            color: "#388E3C"  # green
+            description: IP-agnostic address family.
+          - name: ipv4
+            label: IPv4
+            color: "#AFB42B"  # lime
+            description: IPv4 address family.
+          - name: ipv6
+            label: IPv6
+            color: "#F57C00"  # orange
+            description: IPv6 address family.
+        default_value: all
+        optional: true
+      - name: fqdn_autopopulate
+        kind: Boolean
+        optional: true
+      - name: fqdn_name
+        kind: Text
+        description: Specifies the fully-qualified domain name of the node.
+        optional: true
+      - name: state
+        kind: Dropdown
+        description: Specifies the current state of the node.
+        choices:
+          - name: user_up
+            label: user-up
+            color: "#388E3C"  # green
+            description: Node may handle connections.
+          - name: user_down
+            label: user-down
+            color: "#D32F2F"  # red
+            description: Node may *NOT* handle new connections.
+        default_value: user_up
+    relationships:
+      - name: pool_members
+        peer: F5networksPoolMember
+        cardinality: many
+      - name: ltm_ha_group
+        peer: LoadbalancerLTMHAGroup
+        cardinality: one
+        optional: false
